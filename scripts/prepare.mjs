@@ -15,7 +15,11 @@ const apiBase = (C.apiBase || (C.sourceType === "site" ? new URL(C.source).origi
 const apiPaths = apiBase ? C.apiPaths.split(",").map((s) => s.trim()).filter(Boolean) : [];
 const safeName = C.appName.replace(/[^A-Za-z0-9]/g, "") || "App";
 
-const sh = (c, a, o = {}) => execFileSync(c, a, { stdio: "inherit", ...o });
+const cleanEnv = { ...process.env };
+delete cleanEnv.TOKEN_KEY;
+delete cleanEnv.CONFIG;
+
+const sh = (c, a, o = {}) => execFileSync(c, a, { stdio: "inherit", env: cleanEnv, ...o });
 const fail = (m) => { console.error("::error::" + m); process.exit(1); };
 const has = (f) => fs.existsSync(path.join(proj, f));
 const walk = (d, fn) => {
@@ -268,14 +272,14 @@ if (rawStart) {
 const startTag = startUrl
   ? `<script>(function(){try{if(!sessionStorage.getItem("idt_start")){sessionStorage.setItem("idt_start","1");location.replace(${JSON.stringify(startUrl)});}}catch(e){}})();</script>`
   : "";
-const viewport = '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">';
+const viewport = '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">';
 const tag = '<script src="/idt-api-shim.js"></script>';
 let pages = 0;
 walk(www, (p) => {
   if (!/\.html?$/i.test(p) || inExt(p)) return;
   let h = fs.readFileSync(p, "utf8");
-  let add = "";
-  if (!/<meta[^>]+name\s*=\s*["']viewport["']/i.test(h)) add += viewport + "\n";
+  h = h.replace(/<meta[^>]+name\s*=\s*["']viewport["'][^>]*>/gi, "");
+  let add = viewport + "\n";
   if (p === path.join(www, "index.html") && startTag) add += startTag + "\n";
   add += tag;
   h = /<head(\s[^>]*)?>/i.test(h) ? h.replace(/<head(\s[^>]*)?>/i, (m) => m + "\n" + add) : add + "\n" + h;
