@@ -41,8 +41,6 @@ jobs:
         run: node scripts/prepare.mjs
       - name: Decide what to build
         id: flags
-        env:
-          IOSK: ${{ secrets.IOS_API_KEY_ID }}
         run: |
           T=",$(node -p "require('./out/config.json').targets.join(',')"),"
           V=$(node -p "require('./out/config.json').version")
@@ -50,13 +48,11 @@ jobs:
           APK=$(want apk); AAB=$(want aab); IPA=$(want ipa); EXE=$(want exe)
           ANDROID=false
           if [ "$APK" = true ] || [ "$AAB" = true ]; then ANDROID=true; fi
-          IOS=false
-          if [ "$IPA" = true ] && [ -n "$IOSK" ]; then IOS=true; fi
           {
             echo "apk=$APK"
             echo "aab=$AAB"
             echo "android=$ANDROID"
-            echo "ios=$IOS"
+            echo "ios=$IPA"
             echo "desktop=$EXE"
             echo "version=$V"
           } >> "$GITHUB_OUTPUT"
@@ -94,7 +90,7 @@ jobs:
         working-directory: out
         run: |
           npm init -y >/dev/null
-          npm i @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/assets@3
+          npm i @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/assets@3 sharp
           mkdir -p assets
           node - <<'JS'
           const sharp = require("sharp");
@@ -206,7 +202,7 @@ jobs:
         working-directory: out
         run: |
           npm init -y >/dev/null
-          npm i @capacitor/core@7 @capacitor/cli@7 @capacitor/ios@7 @capacitor/assets@3
+          npm i @capacitor/core@7 @capacitor/cli@7 @capacitor/ios@7 @capacitor/assets@3 sharp
           mkdir -p assets
           node - <<'JS'
           const sharp = require("sharp");
@@ -224,7 +220,7 @@ jobs:
           npx cap add ios
           npx capacitor-assets generate --ios --splashBackgroundColor '#ffffff' --splashBackgroundColorDark '#ffffff'
           npx cap sync ios
-      - name: Archive and export IPA
+      - name: Build the IPA
         env:
           P8: ${{ secrets.IOS_API_KEY_P8_BASE64 }}
           KEY_ID: ${{ secrets.IOS_API_KEY_ID }}
@@ -234,13 +230,14 @@ jobs:
           set -e
           SAFE=$(cat out/safe-name.txt)
           mkdir -p dist
-          if printf '%s' "$P8" | grep -q "BEGIN"; then printf '%s\n' "$P8" > "$RUNNER_TEMP/AuthKey.p8"; else echo "$P8" | base64 -d > "$RUNNER_TEMP/AuthKey.p8"; fi
           cd out/ios/App
           sed -i '' "s/CURRENT_PROJECT_VERSION = 1;/CURRENT_PROJECT_VERSION = ${{ github.run_number }};/" App.xcodeproj/project.pbxproj
           sed -i '' "s/MARKETING_VERSION = 1.0;/MARKETING_VERSION = 1.0.${{ needs.prepare.outputs.version }};/" App.xcodeproj/project.pbxproj
-          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER")
-          xcodebuild archive -workspace App.xcworkspace -scheme App -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/App.xcarchive" DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic "${AUTH[@]}"
-          cat > "$RUNNER_TEMP/export.plist" <<PLIST
+          if [ -n "$P8" ] && [ -n "$KEY_ID" ] && [ -n "$ISSUER" ] && [ -n "$TEAM" ]; then
+            if printf '%s' "$P8" | grep -q "BEGIN"; then printf '%s\n' "$P8" > "$RUNNER_TEMP/AuthKey.p8"; else echo "$P8" | base64 -d > "$RUNNER_TEMP/AuthKey.p8"; fi
+            AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER")
+            xcodebuild archive -workspace App.xcworkspace -scheme App -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/App.xcarchive" DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic "${AUTH[@]}"
+            cat > "$RUNNER_TEMP/export.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <plist version="1.0"><dict>
           <key>method</key><string>app-store-connect</string>
@@ -249,8 +246,14 @@ jobs:
           <key>destination</key><string>export</string>
           </dict></plist>
           PLIST
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" -exportPath "$RUNNER_TEMP/export" -exportOptionsPlist "$RUNNER_TEMP/export.plist" "${AUTH[@]}"
-          cp "$RUNNER_TEMP/export/App.ipa" "$GITHUB_WORKSPACE/dist/$SAFE.ipa"
+            xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" -exportPath "$RUNNER_TEMP/export" -exportOptionsPlist "$RUNNER_TEMP/export.plist" "${AUTH[@]}"
+            cp "$RUNNER_TEMP/export/App.ipa" "$GITHUB_WORKSPACE/dist/$SAFE.ipa"
+          else
+            xcodebuild archive -workspace App.xcworkspace -scheme App -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/App.xcarchive" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+            mkdir -p "$RUNNER_TEMP/ipa/Payload"
+            cp -R "$RUNNER_TEMP/App.xcarchive/Products/Applications/App.app" "$RUNNER_TEMP/ipa/Payload/"
+            (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/dist/$SAFE.ipa" Payload)
+          fi
       - uses: actions/upload-artifact@v4
         with: { name: dist-ios, path: dist }
 
