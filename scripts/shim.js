@@ -59,7 +59,7 @@
 
   function banner(version) {
     try { if (sessionStorage.getItem("idt_upd_" + version)) return; } catch (e) {}
-    if (document.getElementById("idt-update")) return;
+    if (document.getElementById("idt-update") || !document.body) return;
     var d = document.createElement("div");
     d.id = "idt-update";
     d.setAttribute("style", "position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:2147483647;background:#101434;color:#fff;border-radius:12px;padding:12px 14px;font:600 14px system-ui,sans-serif;display:flex;gap:12px;align-items:center;box-shadow:0 8px 24px rgba(0,0,0,.35)");
@@ -86,22 +86,50 @@
     document.body.appendChild(d);
   }
 
-  function check() {
-    if (!U || !PLAT || !navigator.onLine) return;
-    f(U.url + "/rest/v1/rpc/get_app", {
+  var checking = false, last = 0;
+
+  function check(force) {
+    if (!U || !PLAT || checking) return;
+    var now = Date.now();
+    if (!force && now - last < 20000) return;
+    checking = true;
+    last = now;
+    var ctl = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 12000);
+    var opt = {
       method: "POST",
       cache: "no-store",
       headers: { apikey: U.key, "content-type": "application/json" },
       body: JSON.stringify({ p_share: U.share }),
-    })
-      .then(function (r) { return r.ok ? r.json() : null; })
+    };
+    if (ctl) opt.signal = ctl.signal;
+    f(U.url + "/rest/v1/rpc/get_app", opt)
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error("bad")); })
       .then(function (d) {
         var a = Array.isArray(d) ? d[0] : d;
         if (!a || !a.files || !a.files[PLAT]) return;
         var v = Number(a.version);
         if (v > Number(U.version)) banner(v);
       })
-      .catch(function () {});
+      .catch(function () { last = 0; })
+      .then(function () {
+        clearTimeout(timer);
+        checking = false;
+      });
+  }
+
+  function watchUpdates() {
+    if (!U || !PLAT) return;
+    check(true);
+    setTimeout(function () { check(false); }, 4000);
+    setTimeout(function () { check(false); }, 15000);
+    setTimeout(function () { check(false); }, 45000);
+    setInterval(function () { check(false); }, 180000);
+    window.addEventListener("online", function () { check(true); });
+    window.addEventListener("focus", function () { check(false); });
+    window.addEventListener("pageshow", function () { check(false); });
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) check(false); });
+    document.addEventListener("resume", function () { check(true); });
   }
 
   function keyboard() {
@@ -116,31 +144,42 @@
       document.documentElement.style.setProperty("--idt-kb", kb > 80 ? kb + "px" : "0px");
     }
 
-    function reveal() {
+    function editing() {
       var e = document.activeElement;
-      if (!e || !/^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) && !e.isContentEditable) return;
-      setTimeout(function () {
-        try { e.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (err) {}
-      }, 320);
+      if (!e) return null;
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) || e.isContentEditable) return e;
+      return null;
+    }
+
+    function reveal() {
+      var e = editing();
+      if (!e) return;
+      [120, 350, 700].forEach(function (ms) {
+        setTimeout(function () {
+          var cur = editing();
+          if (!cur) return;
+          try { cur.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (err) {}
+        }, ms);
+      });
     }
 
     if (vv) {
       vv.addEventListener("resize", function () { apply(); reveal(); });
       vv.addEventListener("scroll", apply);
     }
+    window.addEventListener("resize", reveal);
     document.addEventListener("focusin", reveal);
     document.addEventListener("focusout", function () {
       setTimeout(function () {
-        if (!document.activeElement || document.activeElement === document.body) document.documentElement.style.setProperty("--idt-kb", "0px");
-      }, 100);
+        if (!editing()) document.documentElement.style.setProperty("--idt-kb", "0px");
+      }, 150);
     });
   }
 
   function ready() {
     freshStart();
     keyboard();
-    check();
-    document.addEventListener("visibilitychange", function () { if (!document.hidden) check(); });
+    watchUpdates();
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", ready);
