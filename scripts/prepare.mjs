@@ -296,7 +296,7 @@ fs.writeFileSync(path.join(out, "capacitor.config.json"), JSON.stringify({
   appName: C.appName,
   webDir: "www",
   server: { androidScheme: "https" },
-  android: { adjustMarginsForEdgeToEdge: "auto" },
+  android: { adjustMarginsForEdgeToEdge: "disable" },
   ios: { contentInset: "automatic" },
 }, null, 2));
 fs.writeFileSync(path.join(out, "desktop-package.json"), JSON.stringify({
